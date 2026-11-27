@@ -1,10 +1,12 @@
 # Money
 
-A phone app for logging expenses into my **Budget Tracking** Google Sheet. It works offline, and you add it to the iPhone home screen as a web app (same setup as the food app).
+A phone app for **viewing** my money. It reads live from my **Budget Tracking** and **Net Worth Tracker** Google Sheets, and you add it to the iPhone home screen as a web app (same setup as the food app). Claude stays the main way expenses get logged. The app is for looking at the numbers.
 
-- **Add**: type the amount on the keypad, tap a category, then Save. "Where?" suggests stores from the sheet and fills in their usual category. You can also change the date, card, currency (CAD, KZT, USD, EUR, GBP, TRY) or add a note.
-- **History**: shows what you logged on this phone and whether each entry has reached the sheet. Tap an entry to edit or delete it, and the change goes to the same row in the sheet.
-- **Month**: shows spending against your targets by category, income and savings, and pace compared to the day of the month, all read live from the sheet.
+- **Home**: net worth (hidden until you tap Show) with its change since last month-end, this month's spending against target, income and savings, accounts that need updating, and the latest expenses.
+- **Month**: spending against targets by category, pace for the day of the month, and the latest expenses in the sheet.
+- **Wealth** (read-only): net worth trend, how it splits between cash, investments and property, liquid net worth, registered accounts, after-tax value, the total in tenge and US dollars, accounts grouped by bank (tap one to see its holdings, and anything not updated in 60+ days is flagged), TFSA/RRSP/FHSA room, and totals by country and currency. Amounts stay hidden until you tap the eye.
+- **+**: a quick way to add an expense (like cash) when messaging Claude isn't convenient. It works offline and syncs later, and History lets you edit or delete what you added on the phone.
+- **Face ID lock** (Settings): asks for Face ID when you open the app, or when you come back to it after more than a minute. It uses a passkey stored on the phone.
 
 Code only, no data. The script URL and key are stored only on the phone.
 

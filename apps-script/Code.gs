@@ -86,6 +86,7 @@ function doPost(e) {
     }
   }
   if (req.meta) res.meta = meta_(ss, ex);
+  if (req.wealth) res.wealth = wealth_();
   return out_(res);
 }
 
@@ -193,6 +194,80 @@ function meta_(ss, ex) {
     });
   }
 
+  // Latest expenses, newest last row first (what Claude or the app logged).
+  const recent = [];
+  if (last >= FIRST_ROW) {
+    const n = Math.min(40, last - FIRST_ROW + 1);
+    const ids = ex.getRange(last - n + 1, ID_COL, n, 1).getValues();
+    for (let i = rows.length - 1, k = n - 1; k >= 0; i--, k--) {
+      const r = rows[i];
+      const d = r[0] instanceof Date ? r[0] : new Date(r[0]);
+      recent.push({ d: isNaN(d) ? '' : Utilities.formatDate(d, tz, 'yyyy-MM-dd'), v: String(r[1] || ''), a: Number(r[2]) || 0,
+        c: String(r[3] || ''), n: String(r[4] || ''), acct: String(r[5] || ''), app: !!ids[k][0] });
+    }
+  }
+  recent.sort(function (x, y) { return x.d < y.d ? 1 : x.d > y.d ? -1 : 0; });
+
   return { month: thisYm, prevMonth: prevYm, categories: categories, spent: spent, prevSpent: prevSpent,
-    income: income, vendors: vendors, accounts: accounts, updated: new Date().toISOString() };
+    income: income, vendors: vendors, accounts: accounts, recent: recent, updated: new Date().toISOString() };
+}
+
+// ---------- Wealth (read-only, from the Net Worth Tracker spreadsheet) ----------
+const NET_WORTH_ID = '1RDVRoHnSqjzHgJR74cwSSCPz61U0FChlatrpkjhI4kU';
+
+function num_(x) { return typeof x === 'number' ? x : (x === '' || x === null ? null : (isFinite(Number(x)) ? Number(x) : null)); }
+
+function wealth_() {
+  const ss = SpreadsheetApp.openById(NET_WORTH_ID);
+  const tz = ss.getSpreadsheetTimeZone();
+  const t = ss.getSheetByName('Net Worth Tracker');
+  const v = t.getRange(1, 1, t.getLastRow(), t.getLastColumn()).getValues();
+  const hdr = v[3]; // row 4: Institution, Account, Category, Tax, Country, Liquid, Live, months…
+  const monthLabel = function (h) { return h instanceof Date ? Utilities.formatDate(h, tz, 'MMM yyyy') : String(h).trim(); };
+
+  const accounts = [];
+  let i = 4;
+  for (; i < v.length && String(v[i][1]).trim() !== ''; i++) {
+    accounts.push({ inst: String(v[i][0]), name: String(v[i][1]), cat: String(v[i][2]), tax: String(v[i][3]),
+      country: String(v[i][4]), liquid: String(v[i][5]) === 'Yes', live: num_(v[i][6]) || 0 });
+  }
+  const find = function (label, exact) {
+    const L = label.toLowerCase();
+    for (let r = i; r < v.length; r++) {
+      const s = String(v[r][1]).trim().toLowerCase();
+      if (exact ? s === L : s.indexOf(L) === 0) return v[r];
+    }
+    return null;
+  };
+  const live = function (label, exact) { const r = find(label, exact); return r ? num_(r[6]) : null; };
+
+  const nwRow = find('Net worth', true);
+  const history = [];
+  if (nwRow) for (let c = 7; c < hdr.length; c++) {
+    if (hdr[c] === '' || nwRow[c] === '' || nwRow[c] === null) continue;
+    history.push({ m: monthLabel(hdr[c]), v: num_(nwRow[c]) });
+  }
+
+  // Holdings: last-updated date per holding, used to flag stale accounts.
+  const h = ss.getSheetByName('Holdings');
+  const hv = h.getRange(5, 1, Math.max(1, h.getLastRow() - 4), 10).getValues();
+  const holdings = hv.filter(function (r) { return String(r[0]).trim() !== ''; }).map(function (r) {
+    return { acct: String(r[0]), holding: String(r[1]), cur: String(r[2]), units: num_(r[3]), price: num_(r[4]),
+      cad: num_(r[7]) || 0, updated: r[8] instanceof Date ? Utilities.formatDate(r[8], tz, 'yyyy-MM-dd') : String(r[8] || '') };
+  });
+
+  const cr = ss.getSheetByName('Contribution room').getRange('A5:D7').getValues();
+  const room = cr.filter(function (r) { return r[0] !== ''; })
+    .map(function (r) { return { plan: String(r[0]), room: num_(r[1]), used: num_(r[2]), left: num_(r[3]) }; });
+
+  return {
+    netWorth: nwRow ? num_(nwRow[6]) : null,
+    cash: live('Cash', true), investments: live('Investments', true), property: live('Property', true), debt: live('Debt', true),
+    assets: live('Total assets', true), liquid: live('Liquid net worth'), registered: live('Registered'),
+    nonRegistered: live('Non-registered'), afterTax: live('Net worth after'),
+    nwKzt: live('Net worth in KZT'), nwUsd: live('Net worth in USD'),
+    countries: [['Canada', live('Canada')], ['Kazakhstan', live('Kazakhstan', true)], ['UK', live('UK')], ['Other', live('Other')]],
+    currencies: [['CAD', live('CAD')], ['USD', live('USD')], ['KZT', live('KZT')], ['GBP', live('GBP')]],
+    accounts: accounts, holdings: holdings, history: history, room: room, updated: new Date().toISOString()
+  };
 }

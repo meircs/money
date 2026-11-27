@@ -12,6 +12,7 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
 <title>Money</title>
+<script>try{if((JSON.parse(localStorage.getItem('money.settings'))||{}).fid)document.documentElement.classList.add('locked')}catch(e){}</script>
 <style>
 :root{
   --bg:#f6f5f1;--card:#fff;--ink:#1d1d1b;--muted:#77756f;--line:#e6e3dc;
@@ -42,6 +43,8 @@ main{padding:4px 14px calc(84px + var(--safe-b));max-width:620px;margin:0 auto}
 
 /* Add screen */
 #v-add main{padding-bottom:0}
+body.on-add nav.tabs{display:none}
+body.on-add .pad{bottom:0;padding-bottom:calc(8px + var(--safe-b))}
 .amt{display:flex;justify-content:center;align-items:baseline;gap:4px;padding:6px 0 4px;font-variant-numeric:tabular-nums}
 .amt .sym{font-size:28px;font-weight:600;color:var(--muted)}
 .amt .val{font-size:52px;font-weight:700;letter-spacing:-1px;line-height:1.05}
@@ -146,12 +149,55 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 4px}
   .save{margin-top:6px;padding:11px}
   #v-add .spacer{height:250px}
 }
+
+/* Lock screen */
+#lock{position:fixed;inset:0;z-index:50;background:var(--bg);display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}
+html.locked #lock,html.shield #lock{display:flex}
+html.shield #lock .lk-act{visibility:hidden}
+#lock .lk-ico{width:84px;height:84px;border-radius:22px;background:url(icon-180.png) center/cover}
+#lock .btn{width:auto;padding:13px 26px}
+#lock .lk-reset{border:0;background:none;color:var(--muted);font-size:13px;margin-top:30px}
+/* Viewer */
+.fab{position:fixed;right:16px;bottom:calc(70px + var(--safe-b));z-index:7;width:56px;height:56px;border-radius:50%;border:0;background:var(--accent);color:#fff;font-size:30px;line-height:56px;padding:0;box-shadow:0 6px 18px rgba(0,0,0,.22)}
+body.on-add .fab{display:none}
+#v-home main,#v-month main,#v-wealth main{padding-bottom:calc(150px + var(--safe-b))}
+.eye{border:0;background:none;color:var(--muted);font-size:13px;padding:4px 0}
+.chg{font-size:14px;font-weight:600}.chg.up{color:var(--good)}.chg.down{color:var(--warn)}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.tile b{display:block;font-size:18px;font-variant-numeric:tabular-nums;margin-top:2px}
+.stack{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--line);margin:12px 0 8px}.stack i{display:block;height:100%}
+.leg{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--muted)}.leg span:before{content:"";display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px;background:var(--c)}
+.chart{margin-top:10px}.chart svg{display:block;width:100%;height:auto;overflow:visible}
+.kv{display:flex;justify-content:space-between;padding:10px 14px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}.kv:first-child{border-top:0}
+.acc{display:block}.acc .det{display:none;padding:0 14px 10px 53px;font-size:13px;color:var(--muted)}.acc.open .det{display:block}
+.det div{display:flex;justify-content:space-between;gap:8px;padding:3px 0}
+.stale{color:var(--amber)}
+.linkrow{display:flex;align-items:center;gap:10px;width:100%;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:11px 14px;margin-bottom:10px;text-align:left;font-size:15px}
+.linkrow .go{margin-left:auto;color:var(--muted)}
+.back{background:none;border:0;font-size:26px;line-height:1;padding:0 6px 0 0;color:var(--accent)}
+.hlink{border:0;background:none;color:var(--accent);font-size:15px;padding:6px 2px}
 </style>
 </head>
 <body>
 
-<section id="v-add" class="view on">
-  <header><h1>Add expense</h1><button class="iconbtn" id="b-settings" aria-label="Settings">⚙︎</button></header>
+<section id="v-home" class="view on">
+  <header><h1>Money</h1><button class="iconbtn" id="b-refresh" aria-label="Refresh">↻</button><button class="iconbtn" id="b-settings" aria-label="Settings">⚙︎</button></header>
+  <main><div id="home"></div></main>
+</section>
+
+<section id="v-month" class="view">
+  <header><h1 id="month-title">This month</h1></header>
+  <main><div id="month"></div></main>
+</section>
+
+<section id="v-wealth" class="view">
+  <header><h1>Wealth</h1><button class="iconbtn" id="b-eye" aria-label="Show amounts">👁</button></header>
+  <main><div id="wealth"></div></main>
+</section>
+
+<section id="v-add" class="view">
+  <header><button class="back" id="b-back" aria-label="Back">‹</button><h1>Add expense</h1><button class="hlink" id="b-hist">History</button></header>
   <main>
     <div id="add-banner"></div>
     <div class="amt zero" id="amt"><span class="sym" id="amt-sym">$</span><span class="val" id="amt-val">0</span></div>
@@ -176,20 +222,18 @@ label{display:block;font-size:13px;color:var(--muted);margin:12px 0 4px}
 </section>
 
 <section id="v-hist" class="view">
-  <header><h1>History</h1><button class="iconbtn" id="b-sync" aria-label="Sync now">↻</button></header>
+  <header><button class="back" id="b-back2" aria-label="Back">‹</button><h1>Added on this phone</h1><button class="iconbtn" id="b-sync" aria-label="Sync now">↻</button></header>
   <main><div id="hist"></div></main>
 </section>
 
-<section id="v-month" class="view">
-  <header><h1 id="month-title">This month</h1><button class="iconbtn" id="b-refresh" aria-label="Refresh">↻</button></header>
-  <main><div id="month"></div></main>
-</section>
-
+<button class="fab" id="fab" aria-label="Add expense">+</button>
 <nav class="tabs">
-  <button data-v="add" class="on"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg></span>Add</button>
-  <button data-v="hist"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg></span>History<i class="badge" id="badge" hidden></i></button>
-  <button data-v="month"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span>Month</button>
+  <button data-v="home" class="on"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg></span>Home</button>
+  <button data-v="month"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg></span>Month<i class="badge" id="badge" hidden></i></button>
+  <button data-v="wealth"><span><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg></span>Wealth</button>
 </nav>
+<div id="lock"><div class="lk-ico"></div><h2 style="text-transform:none;font-size:20px;color:var(--ink);letter-spacing:0;margin:6px 0 0">Money is locked</h2>
+  <div class="lk-act"><button class="btn" id="lk-btn">Unlock with Face ID</button><p class="help" id="lk-msg"></p><button class="lk-reset" id="lk-reset">Can't unlock? Reset the app</button></div></div>
 <div id="toast"></div>
 
 <script src="app.js"></script>

@@ -26,6 +26,8 @@ const store = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 let S = Object.assign({ url: '', key: '', account: 'WS Credit Card', currency: 'CAD', quick: DEFAULT_QUICK }, load('money.settings', {}));
 let E = load('money.entries', {});   // id -> entry
 let M = load('money.meta', null);    // last data from the sheet
+let W = load('money.wealth', null);  // last data from Net Worth Tracker
+let revealed = false;                // wealth amounts hidden until the eye is tapped
 let syncErr = load('money.syncErr', '');
 const saveS = () => store('money.settings', S);
 const saveE = () => store('money.entries', E);
@@ -296,11 +298,11 @@ async function sync(opts = {}) {
   const list = pendingList().filter(e => e.status !== 'error' || opts.retryErrors !== false);
   const ops = list.map(e => e.del ? { op: 'delete', id: e.id } : { op: 'upsert', e: { id: e.id, date: e.date, vendor: e.vendor, amount: e.amount, currency: e.currency, category: e.category, account: e.account, note: e.note } });
   const revs = Object.fromEntries(list.map(e => [e.id, e.rev]));
-  if (!ops.length && !opts.meta) { saveE(); return true; }
+  if (!ops.length && !opts.meta && !opts.wealth) { saveE(); return true; }
   syncing = true; renderSyncState();
   let ok = false;
   try {
-    const j = await api({ ops, meta: !!opts.meta || ops.length > 0 });
+    const j = await api({ ops, meta: !!opts.meta || ops.length > 0, wealth: !!opts.wealth });
     (j.results || []).forEach(r => {
       const e = E[r.id]; if (!e) return;
       if (r.ok) {
@@ -309,6 +311,7 @@ async function sync(opts = {}) {
       } else if (e.rev === revs[r.id]) { e.status = 'error'; e.err = r.error; }
     });
     if (j.meta) { M = j.meta; store('money.meta', M); }
+    if (j.wealth) { W = j.wealth; store('money.wealth', W); }
     syncErr = ''; ok = true;
   } catch (err) {
     syncErr = err.name === 'AbortError' ? 'Timed out' : (navigator.onLine === false || /fetch|network|load failed/i.test(err.message) ? 'offline' : err.message);
@@ -316,7 +319,7 @@ async function sync(opts = {}) {
     syncing = false;
     store('money.syncErr', syncErr);
     prune(); saveE();
-    renderBadge(); renderSyncState(); renderHist(); renderMonth();
+    renderBadge(); renderSyncState(); renderHist(); renderMonth(); renderHome(); renderWealth();
     if (ok && $('#v-add').classList.contains('on')) { renderCats(); renderOpts(); }
   }
   if (syncAgain) { syncAgain = false; setTimeout(() => sync(), 300); }
@@ -330,7 +333,8 @@ function prune() {
 
 function renderBadge() {
   const n = pendingList().length;
-  const b = $('#badge'); b.hidden = !n; b.textContent = n;
+  const b = $('#badge'); b.hidden = true;
+  if (curView === 'home') renderHome();
 }
 function renderSyncState() { $('#b-sync').textContent = syncing ? '…' : '↻'; $('#b-refresh').textContent = syncing ? '…' : '↻'; }
 
@@ -344,7 +348,7 @@ function renderHist() {
   else if (syncErr && syncErr !== 'offline' && pend.length) top = `<div class="banner warn">Can't reach your sheet: ${esc(syncErr)}<button id="h-retry">Retry</button></div>`;
   else if (pend.length) top = `<div class="banner">${pend.length} waiting to sync${syncErr === 'offline' ? ' — will send when you\'re online' : ''}<button id="h-retry">Sync</button></div>`;
   else if (list.length) top = `<p class="help ok" style="margin:0 4px 8px">✓ Everything is in your sheet</p>`;
-  if (!list.length) { el.innerHTML = top + `<div class="empty">No expenses logged from this phone yet.<br>Tap <b>＋ Add</b> to log one.</div>`; bindHistTop(); return; }
+  if (!list.length) { el.innerHTML = top + `<div class="empty">Nothing added on this phone yet.</div>`; bindHistTop(); return; }
   const groups = {};
   list.forEach(e => (groups[e.date] = groups[e.date] || []).push(e));
   el.innerHTML = top + Object.keys(groups).map(d => {
@@ -408,6 +412,7 @@ function renderMonth() {
       return `<div class="crow"><div class="spread"><span>${emo(c)} ${esc(c)}</span><span style="font-variant-numeric:tabular-nums"><b>${round0(v)}</b>${t ? `<span class="muted"> / ${round0(t)}</span>` : ''}</span></div>${t ? `<div class="bar ${k}"><i style="width:${p}%"></i></div>` : ''}</div>`;
     }).join('') || '<div class="empty">Nothing spent yet.</div>'}</div>
     ${unspent.length ? `<p class="help">Nothing yet in: ${unspent.map(esc).join(', ')}.</p>` : ''}
+    ${isThis ? recentHtml(15) : ''}
     <p class="help">${waiting ? `Includes ${waiting} expense${waiting > 1 ? 's' : ''} waiting to sync. ` : ''}From your sheet, updated ${new Date(M.updated).toLocaleString('en-CA', { hour: 'numeric', minute: '2-digit', month: 'short', day: 'numeric' }).replace(/\.$/, '')}. Bank items you haven't imported yet aren't included.</p>`;
   el.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { monthMode = b.dataset.m; renderMonth(); });
 }
@@ -423,6 +428,9 @@ function openSettings() {
       <div><label>Usual currency</label><select class="field" id="s-cur">${CURS.map(c => `<option${c === S.currency ? ' selected' : ''}>${c}</option>`).join('')}</select></div></div>
     <label>Quick categories on the Add screen (up to 8)</label>
     <div class="chips" id="s-quick">${cats().map(c => `<button class="chip${quick.has(c) ? ' on' : ''}" data-c="${esc(c)}">${emo(c)} ${esc(c)}</button>`).join('')}</div>
+    <label>Face ID</label>
+    <button class="btn secondary" id="s-fid">${S.fid ? '✓ Face ID lock is on — turn off' : 'Lock the app with Face ID'}</button>
+    <p class="help">Asks for Face ID when you open Money, or come back to it after a minute.</p>
     <button class="btn" id="s-save">Save</button>
     <button class="btn secondary" id="s-export">Export backup (CSV)</button>
     <p class="help">Expenses go to the Expenses tab of Budget Tracking, tagged in column K so edits on the phone update the same row. Your URL and key are stored only on this phone.</p>`, (el, close) => {
@@ -450,6 +458,13 @@ function openSettings() {
       sync({ meta: true });
     };
     el.querySelector('#s-export').onclick = exportCsv;
+    el.querySelector('#s-fid').onclick = async () => {
+      const b = el.querySelector('#s-fid');
+      try {
+        if (S.fid) { await fidCheck(); S.fid = ''; saveS(); b.textContent = 'Lock the app with Face ID'; toast('Face ID lock off'); }
+        else { await fidSetup(); b.textContent = '✓ Face ID lock is on — turn off'; toast('Face ID lock on'); }
+      } catch (e) { toast(e.name === 'NotAllowedError' ? 'Cancelled' : 'Face ID not available: ' + e.message); }
+    };
   });
 }
 
@@ -464,11 +479,18 @@ function exportCsv() {
 }
 
 // ---------- navigation & wiring ----------
+let curView = 'home', lastTab = 'home';
 function show(v) {
+  if (['home', 'month', 'wealth'].includes(v)) lastTab = v;
+  curView = v;
   document.querySelectorAll('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
   document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  document.body.classList.toggle('on-add', v === 'add' || v === 'hist');
   if (v === 'hist') renderHist();
+  if (v === 'add') renderAdd();
+  if (v === 'home') renderHome();
   if (v === 'month') { renderMonth(); sync({ meta: true }); }
+  if (v === 'wealth') { renderWealth(); sync({ wealth: true }); }
   window.scrollTo(0, 0);
 }
 
@@ -491,14 +513,204 @@ function init() {
   $('#o-more').onclick = () => openAllCats(F.cat, c => { F.cat = c; F.catAuto = false; renderAdd(); });
   $('#b-save').onclick = saveEntry;
   $('#b-settings').onclick = openSettings;
+  $('#fab').onclick = () => { resetForm(); show('add'); };
+  $('#b-back').onclick = () => show(lastTab);
+  $('#b-back2').onclick = () => show('add');
+  $('#b-hist').onclick = () => show('hist');
+  $('#b-eye').onclick = () => { revealed = !revealed; renderWealth(); renderHome(); };
   $('#b-sync').onclick = () => sync({ meta: true }).then(ok => ok && toast(pendingList().length ? 'Some items need fixing' : 'All synced'));
-  $('#b-refresh').onclick = () => sync({ meta: true });
+  $('#b-refresh').onclick = () => sync({ meta: true, wealth: true });
   window.addEventListener('online', () => sync());
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (F.date < today() && !F.amt) F.date = today(); renderOpts(); sync({ meta: true }); } });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hiddenAt = Date.now(); if (S.fid) document.documentElement.classList.add('shield'); return; }
+    if (S.fid && Date.now() - hiddenAt > 60000) { revealed = false; lockNow(); }
+    else document.documentElement.classList.remove('shield');
+    if (F.date < today() && !F.amt) F.date = today(); renderOpts(); sync({ meta: true, wealth: curView !== 'add' });
+  });
   setInterval(() => { if (pendingList().length) sync(); }, 60000);
-  renderAdd(); renderBadge(); renderHist(); renderMonth();
-  if (!configured() && !localStorage.getItem('money.welcomed')) { localStorage.setItem('money.welcomed', '1'); setTimeout(openSettings, 400); }
-  sync({ meta: true });
+  $('#lk-btn').onclick = unlock;
+  $('#lk-reset').onclick = resetApp;
+  renderAdd(); renderBadge(); renderHist(); renderMonth(); renderHome(); renderWealth();
+  if (S.fid) lockNow();
+  else if (!configured() && !localStorage.getItem('money.welcomed')) { localStorage.setItem('money.welcomed', '1'); setTimeout(openSettings, 400); }
+  sync({ meta: true, wealth: true });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 }
+
+// ---------- Face ID lock (passkey on this phone; a gate in front of the app) ----------
+let hiddenAt = 0;
+const rnd = n => crypto.getRandomValues(new Uint8Array(n));
+const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function fidSetup() {
+  if (!window.PublicKeyCredential) throw new Error('this browser has no passkeys');
+  const cred = await navigator.credentials.create({ publicKey: {
+    challenge: rnd(32), rp: { name: 'Money' }, user: { id: rnd(16), name: 'Money app lock', displayName: 'Money app lock' },
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+    authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' }, timeout: 60000 } });
+  S.fid = b64(cred.rawId); saveS();
+}
+async function fidCheck() {
+  await navigator.credentials.get({ publicKey: { challenge: rnd(32), allowCredentials: [{ type: 'public-key', id: unb64(S.fid), transports: ['internal', 'hybrid'] }], userVerification: 'required', timeout: 60000 } });
+}
+function lockNow() {
+  document.documentElement.classList.remove('shield');
+  document.documentElement.classList.add('locked');
+  $('#lk-msg').textContent = '';
+  unlock(true);
+}
+let unlocking = false;
+async function unlock(auto) {
+  if (unlocking) return; unlocking = true;
+  try { await fidCheck(); document.documentElement.classList.remove('locked', 'shield'); }
+  catch (e) { if (auto !== true) $('#lk-msg').textContent = e.name === 'NotAllowedError' ? 'Not unlocked. Tap to try again.' : 'Face ID problem: ' + e.message; }
+  finally { unlocking = false; }
+}
+function resetApp() {
+  const b = $('#lk-reset');
+  if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tap again: erases this phone\'s app data (your sheets are not touched)'; return; }
+  ['money.settings', 'money.entries', 'money.meta', 'money.wealth', 'money.syncErr', 'money.welcomed'].forEach(k => localStorage.removeItem(k));
+  location.reload();
+}
+
+// ---------- shared bits ----------
+const mask = (n, f = round0) => (n === null || n === undefined ? '—' : revealed ? f(n) : '•••••');
+function recentHtml(n) {
+  const list = ((M && M.recent) || []).slice(0, n);
+  if (!list.length) return '';
+  return `<h2><span>Latest expenses</span><span>in your sheet</span></h2><div class="list">${list.map(r => `
+    <div class="item"><span class="e">${emo(r.c)}</span><span class="grow"><div class="t">${esc(r.v || r.c)}</div>
+      <div class="s">${esc([dayLabel(r.d), r.v ? r.c : '', r.n].filter(Boolean).join(' · '))}</div></span>
+      <span class="a">${money(r.a)}</span></div>`).join('')}</div>`;
+}
+function sparkline(hist, w = 320, h = 70, labels = false) {
+  const pts = hist.filter(p => p.v !== null);
+  if (pts.length < 2) return '';
+  const vs = pts.map(p => p.v), lo = Math.min(...vs), hi = Math.max(...vs), rg = hi - lo || 1;
+  const pad = labels ? 16 : 4;
+  const xy = pts.map((p, i) => [i / (pts.length - 1) * w, pad / 2 + (1 - (p.v - lo) / rg) * (h - pad)]);
+  const line = xy.map((q, i) => (i ? 'L' : 'M') + q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join(' ');
+  const area = line + ` L${w} ${h} L0 ${h} Z`;
+  const lab = labels ? `<text x="0" y="${h + 14}" font-size="11" fill="var(--muted)">${esc(pts[0].m)}</text><text x="${w}" y="${h + 14}" font-size="11" fill="var(--muted)" text-anchor="end">${esc(pts[pts.length - 1].m)}</text>` +
+    (revealed ? `<text x="${w}" y="10" font-size="11" fill="var(--muted)" text-anchor="end">${round0(hi)}</text><text x="${w}" y="${h - 2}" font-size="11" fill="var(--muted)" text-anchor="end">${round0(lo)}</text>` : '') : '';
+  return `<svg viewBox="0 0 ${w} ${h + (labels ? 18 : 0)}"><path d="${area}" fill="var(--accent)" opacity=".12"/><path d="${line}" fill="none" stroke="var(--accent)" stroke-width="2.2" stroke-linejoin="round"/>${lab}</svg>`;
+}
+const curMonthLabel = () => new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+function nwChange() {
+  if (!W || !W.history || W.netWorth === null) return null;
+  const prev = W.history.filter(p => p.m !== curMonthLabel() && p.v !== null);
+  const p = prev[prev.length - 1];
+  return p ? { d: W.netWorth - p.v, since: p.m.split(' ')[0] } : null;
+}
+const staleDays = d => (d ? Math.floor((Date.now() - fromIso(d)) / 864e5) : 9999);
+function accountStale(name) {
+  const hs = ((W && W.holdings) || []).filter(h => h.acct === name && Math.abs(h.cad) > 0.5);
+  if (!hs.length) return null;
+  const oldest = hs.map(h => h.updated).sort()[0];
+  return { oldest, days: staleDays(oldest) };
+}
+const shortDate = d => { if (!d) return '—'; const x = fromIso(d); return x.getFullYear() !== new Date().getFullYear() ? x.toLocaleDateString('en-CA', { month: 'short', year: 'numeric' }) : x.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }); };
+
+// ---------- Home ----------
+function renderHome() {
+  const el = $('#home'); if (!el) return;
+  if (!configured()) { el.innerHTML = `<div class="empty">Connect the app to your sheets to see your money at a glance.<button class="btn" id="hm-setup">Set up</button></div>`; $('#hm-setup').onclick = openSettings; return; }
+  let html = '';
+  if (W) {
+    const ch = nwChange();
+    html += `<div class="card"><div class="spread"><span class="muted small">Net worth</span><button class="eye" id="hm-eye">${revealed ? 'Hide' : 'Show'}</button></div>
+      <div class="big">${mask(W.netWorth)}</div>
+      ${ch ? `<div class="chg ${ch.d >= 0 ? 'up' : 'down'}">${revealed ? (ch.d >= 0 ? '▲ ' : '▼ ') + round0(Math.abs(ch.d)) : (ch.d >= 0 ? '▲' : '▼')} <span class="muted small" style="font-weight:400">since end of ${esc(ch.since)}</span></div>` : ''}
+      <div class="chart">${sparkline(W.history.slice(-12))}</div></div>`;
+  }
+  if (M) {
+    const spent = Object.assign({}, M.spent);
+    const total = Object.values(spent).reduce((s, v) => s + v, 0);
+    const tgt = (M.categories || []).reduce((s, c) => s + (c.target || 0), 0);
+    const now = new Date(), dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(), pace = tgt * now.getDate() / dim;
+    const cls = total > tgt ? 'over' : total > pace * 1.05 ? 'near' : '';
+    const top = Object.keys(spent).filter(c => spent[c] > 0).sort((a, b) => spent[b] - spent[a]).slice(0, 3);
+    html += `<button class="card" id="hm-month" style="display:block;width:100%;text-align:left">
+      <div class="spread"><span class="muted small">Spent in ${esc(monthName(M.month))}</span><span class="muted small">›</span></div>
+      <div class="big" style="font-size:28px">${round0(total)}</div>
+      ${tgt ? `<div class="bar ${cls}"><i style="width:${Math.min(100, total / tgt * 100)}%"></i></div><div class="spread small muted"><span>Target ${round0(tgt)}</span><span>${total <= tgt ? round0(tgt - total) + ' left' : round0(total - tgt) + ' over'}</span></div>` : ''}
+      ${top.length ? `<p class="help">Most on: ${top.map(c => `${emo(c)} ${esc(c)} ${round0(spent[c])}`).join(' · ')}</p>` : ''}
+      ${M.income ? `<div class="trio"><div><span class="small muted">Income</span><b>${round0(M.income)}</b></div><div><span class="small muted">Spent</span><b>${round0(total)}</b></div><div><span class="small muted">Saved</span><b class="${M.income - total >= 0 ? 'ok' : 'bad'}">${round0(M.income - total)}</b></div></div>` : ''}
+    </button>`;
+  }
+  if (W) {
+    html += `<div class="tiles"><div class="tile"><span class="small muted">Liquid net worth</span><b>${mask(W.liquid)}</b></div><div class="tile"><span class="small muted">TFSA · RRSP · FHSA</span><b>${mask(W.registered)}</b></div></div>`;
+    const stale = (W.accounts || []).filter(a => Math.abs(a.live) > 0.5).map(a => accountStale(a.name)).filter(x => x && x.days > 60).length;
+    if (stale) html += `<button class="linkrow" id="hm-stale"><span>🕒</span><span>${stale} account${stale > 1 ? 's' : ''} not updated in 60+ days</span><span class="go">›</span></button>`;
+  }
+  const pend = pendingList().length;
+  if (pend) html = `<button class="linkrow" id="hm-pend"><span>⏳</span><span>${pend} added on this phone, waiting to sync</span><span class="go">›</span></button>` + html;
+  html += recentHtml(5);
+  if (!M && !W) html = `<div class="empty">${syncing ? 'Loading from your sheets…' : (syncErr && syncErr !== 'offline' ? esc(syncErr) : 'No data yet. Tap ↻ to load.')}</div>`;
+  else html += `<p class="help" style="text-align:center">Updated ${new Date((W || M).updated).toLocaleString('en-CA', { hour: 'numeric', minute: '2-digit', month: 'short', day: 'numeric' }).replace(/\.$/, '')}</p>`;
+  el.innerHTML = html;
+  const e1 = $('#hm-eye'); if (e1) e1.onclick = () => { revealed = !revealed; renderHome(); renderWealth(); };
+  const e2 = $('#hm-month'); if (e2) e2.onclick = () => show('month');
+  const e3 = $('#hm-stale'); if (e3) e3.onclick = () => show('wealth');
+  const e4 = $('#hm-pend'); if (e4) e4.onclick = () => show('hist');
+}
+
+// ---------- Wealth ----------
+let wealthRange = '1y';
+function renderWealth() {
+  const el = $('#wealth'); if (!el) return;
+  $('#b-eye').textContent = revealed ? '🙈' : '👁';
+  if (!configured()) { el.innerHTML = `<div class="empty">Connect the app to see your net worth.<button class="btn" id="w-setup">Set up</button></div>`; $('#w-setup').onclick = openSettings; return; }
+  if (!W) { el.innerHTML = `<div class="empty">${syncing ? 'Loading from Net Worth Tracker…' : (syncErr && syncErr !== 'offline' ? esc(syncErr) : 'No data yet. Tap ↻ on Home to load.')}</div>`; return; }
+  const ch = nwChange();
+  const hist = wealthRange === '1y' ? W.history.slice(-13) : W.history;
+  const parts = [['Cash', W.cash, '#3b82c4'], ['Investments', W.investments, '#2f9e6f'], ['Property', W.property, '#c9922c']];
+  const pos = parts.reduce((s, p) => s + Math.max(0, p[1] || 0), 0) || 1;
+  const byInst = {};
+  (W.accounts || []).filter(a => Math.abs(a.live) > 0.5).forEach(a => (byInst[a.inst] = byInst[a.inst] || []).push(a));
+  const instTotal = i => byInst[i].reduce((s, a) => s + a.live, 0);
+  const insts = Object.keys(byInst).sort((a, b) => instTotal(b) - instTotal(a));
+  el.innerHTML = `
+    <div class="card">
+      <div class="spread"><span class="muted small">Net worth</span><button class="eye" id="w-eye">${revealed ? 'Hide amounts' : 'Show amounts'}</button></div>
+      <div class="big">${mask(W.netWorth)}</div>
+      ${ch ? `<div class="chg ${ch.d >= 0 ? 'up' : 'down'}">${revealed ? (ch.d >= 0 ? '▲ ' : '▼ ') + round0(Math.abs(ch.d)) : (ch.d >= 0 ? '▲' : '▼')} <span class="muted small" style="font-weight:400">since end of ${esc(ch.since)}</span></div>` : ''}
+      <div class="chart">${sparkline(hist, 320, 110, true)}</div>
+      <div class="seg" style="margin:12px 0 0"><button data-r="1y" class="${wealthRange === '1y' ? 'on' : ''}">1 year</button><button data-r="all" class="${wealthRange === 'all' ? 'on' : ''}">All</button></div>
+    </div>
+    <div class="card">
+      <div class="stack">${parts.map(p => `<i style="width:${Math.max(0, p[1] || 0) / pos * 100}%;background:${p[2]}"></i>`).join('')}</div>
+      <div class="leg">${parts.map(p => `<span style="--c:${p[2]}">${p[0]} ${revealed ? round0(p[1] || 0) : Math.round(Math.max(0, p[1] || 0) / pos * 100) + '%'}</span>`).join('')}</div>
+      ${W.debt ? `<p class="help">Debt ${mask(W.debt)} (credit cards)</p>` : ''}
+    </div>
+    <div class="list">
+      <div class="kv"><span>Liquid net worth</span><b>${mask(W.liquid)}</b></div>
+      <div class="kv"><span>Registered (TFSA, RRSP, FHSA)</span><b>${mask(W.registered)}</b></div>
+      <div class="kv"><span>After estimated tax</span><b>${mask(W.afterTax)}</b></div>
+      <div class="kv"><span>In tenge</span><b>${mask(W.nwKzt, n => Math.round(n).toLocaleString('en-CA') + ' ₸')}</b></div>
+      <div class="kv"><span>In US dollars</span><b>${mask(W.nwUsd, n => 'US$' + Math.round(n).toLocaleString('en-CA'))}</b></div>
+    </div>
+    <h2><span>Accounts</span><span>tap for details</span></h2>
+    ${insts.map(i => `<div class="list" style="margin-bottom:8px">${byInst[i].sort((a, b) => b.live - a.live).map(a => {
+      const st = accountStale(a.name);
+      const hs = (W.holdings || []).filter(h => h.acct === a.name && Math.abs(h.cad) > 0.5);
+      return `<div class="acc"><button class="item" data-acc>
+          <span class="e">${a.cat === 'Investments' ? '📈' : a.cat === 'Property' ? '🏠' : a.cat === 'Debt' ? '💳' : '💵'}</span>
+          <span class="grow"><div class="t">${esc(a.name)}</div><div class="s ${st && st.days > 60 ? 'stale' : ''}">${esc(a.inst)} · ${st ? (st.days > 60 ? '⚠︎ last updated ' : 'updated ') + shortDate(st.oldest) : esc(a.cat)}</div></span>
+          <span class="a">${mask(a.live)}</span></button>
+        <div class="det">${hs.map(h => `<div><span>${esc(h.holding)}${h.units !== null && h.price ? ` · ${h.units.toLocaleString('en-CA', { maximumFractionDigits: 4 })} units` : ''}</span><span>${mask(h.cad)}</span></div>`).join('')}
+          <div><span>${esc(a.tax)} · ${esc(a.country)}${a.liquid ? ' · liquid' : ''}</span><span></span></div></div></div>`;
+    }).join('')}</div>`).join('')}
+    ${(W.room || []).length ? `<h2><span>Contribution room ${new Date().getFullYear()}</span><span>left</span></h2><div class="list">${W.room.map(r => `
+      <div class="crow"><div class="spread"><span>${esc(r.plan)}</span><span style="font-variant-numeric:tabular-nums"><b>${money(r.left || 0, 'CAD', 0)}</b><span class="muted"> of ${money(r.room || 0, 'CAD', 0)}</span></span></div>
+      <div class="bar ${r.left < 0 ? 'over' : ''}"><i style="width:${r.room ? Math.min(100, (r.used || 0) / r.room * 100) : 0}%"></i></div></div>`).join('')}</div>` : ''}
+    <h2><span>Where it is</span></h2>
+    <div class="tiles">${(W.countries || []).filter(c => c[1]).map(c => `<div class="tile"><span class="small muted">${esc(c[0])}</span><b>${mask(c[1])}</b></div>`).join('')}</div>
+    <div class="tiles">${(W.currencies || []).filter(c => c[1]).map(c => `<div class="tile"><span class="small muted">In ${esc(c[0])}</span><b>${mask(c[1])}</b></div>`).join('')}</div>
+    <p class="help">Read-only, live from Net Worth Tracker (Holdings tab). Updated ${new Date(W.updated).toLocaleString('en-CA', { hour: 'numeric', minute: '2-digit', month: 'short', day: 'numeric' }).replace(/\.$/, '')}.</p>`;
+  el.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { wealthRange = b.dataset.r; renderWealth(); });
+  el.querySelectorAll('[data-acc]').forEach(b => b.onclick = () => b.parentElement.classList.toggle('open'));
+  $('#w-eye').onclick = () => { revealed = !revealed; renderWealth(); renderHome(); };
+}
+
 init();
